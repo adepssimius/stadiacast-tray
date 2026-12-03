@@ -1,6 +1,6 @@
 # Stadiacast Tray
 
-A Windows tray app for [Stadiacast](https://github.com/jkfran/stadiacast), which lets Stadia controllers play over Wi-Fi on your own PC. Unofficial.
+A Windows tray app for [Stadiacast](https://github.com/jkfran/stadiacast) by [@jkfran](https://github.com/jkfran), which lets Stadia controllers play over Wi-Fi on your own PC. Controller artwork by [@steb-git](https://github.com/steb-git/stadiacon-inputoverlay). Unofficial.
 
 ![Mockup of the tray menu and controllers panel on a Windows desktop](docs/images/hero.png)
 
@@ -8,6 +8,15 @@ A Windows tray app for [Stadiacast](https://github.com/jkfran/stadiacast), which
 - Shows connected controllers, battery level and live button presses
 - Tests rumble, and notifies on connect, disconnect and low battery
 - Remembers a name and color for each controller. You pick the color; it isn't detected.
+
+## Thank you
+
+This app exists because of two other projects:
+
+- **[Stadiacast](https://github.com/jkfran/stadiacast)** by **[Francisco Jiménez Cabrera (@jkfran)](https://github.com/jkfran)** and [its contributors](https://github.com/jkfran/stadiacast/graphs/contributors). Stadiacast does the real work: it's what brings the controller's Wi-Fi mode back. This app is only a front end for it.
+- **[stadiacon-inputoverlay](https://github.com/steb-git/stadiacon-inputoverlay)** by **[Staven Geoff Kho (@steb-git)](https://github.com/steb-git)**. All the controller artwork in this app comes from it, shared with everyone under CC0.
+
+If you enjoy this app, please star their projects too. Neither author is affiliated with this app.
 
 ## What you need
 
@@ -36,7 +45,23 @@ A Windows tray app for [Stadiacast](https://github.com/jkfran/stadiacast), which
 ## Set up the network
 
 1. **Point DNS at this PC.** The controllers must use this PC as their DNS server. Use a separate Wi-Fi network for them and set its DHCP DNS server to this PC's IP. Don't do this for your whole LAN, because it would break Google services on your other devices.
-2. **Allow it through Windows Firewall.** Allow inbound UDP 53 and 123, TCP 443, and UDP from 40000 up, two ports per controller (40000-40007 for four). Allow only your controllers' network.
+2. **Allow it through Windows Firewall.** Right-click **Start**, choose **Terminal (Admin)**, and go to the extracted folder that contains `setup-firewall.ps1` (adjust the path to match yours):
+
+   ```powershell
+   cd "$HOME\Downloads\stadiacast-tray-main"
+   ```
+
+   Then run the script with your controllers' network in place of `192.168.50.0/24`:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\setup-firewall.ps1 -Network 192.168.50.0/24
+   ```
+
+   [The script](setup-firewall.ps1) explains each step. It opens the ports for four controllers, to that network only. For more, add `-Controllers 8`. Running it again replaces its earlier rules. To undo it:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\setup-firewall.ps1 -Remove
+   ```
 3. **Route between the networks,** if they're separate. Your router must let the controller network reach this PC.
 4. **Put the controller on the Wi-Fi network** with `stadiacast-provision`, included with Stadiacast:
 
@@ -69,12 +94,12 @@ These show the app with simulated controllers.
 
 - **"Another program is using a port Stadiacast needs":** close anything else using ports 53, 80, 443 or 8008.
 - **Time server doesn't start:** Windows Time may hold UDP 123. Run `Stop-Service w32time` in an administrator PowerShell. It starts again at the next boot.
-- **The light stays blinking:** check that the controller's DNS server is this PC, and check the firewall rules.
+- **The light stays blinking:** check that the controller's DNS server is this PC, and check the firewall rules. If you ever chose **Cancel** on a Windows Firewall prompt for Stadiacast, delete the block rule it created: block rules override the script.
 - **Steady light but no rumble:** check UDP 40000 and up in the firewall.
 
 ## Update or uninstall
 
-To update, quit the app, download the new ZIP and run **Install.cmd** again. To uninstall, quit the app and run **Uninstall.cmd** in `%LOCALAPPDATA%\Programs\StadiacastTray`. Settings stay in `%APPDATA%\StadiacastTray`.
+To update, quit the app, download the new ZIP and run **Install.cmd** again. To uninstall, remove the firewall rules as shown above, quit the app and run **Uninstall.cmd** in `%LOCALAPPDATA%\Programs\StadiacastTray`. Settings stay in `%APPDATA%\StadiacastTray`.
 
 ## Security
 
@@ -86,6 +111,6 @@ Windows only so far. One physical controller has been tested; two have been test
 
 Run the tests with `python tests/test_core.py`.
 
-## License and credits
+## License
 
-[MIT](LICENSE). Controller artwork is from [steb-git/stadiacon-inputoverlay](https://github.com/steb-git/stadiacon-inputoverlay), [CC0](stadiacast_tray/assets/LICENSE-artwork.txt). Stadiacast is a separate project and isn't included. Not affiliated with Google; Stadia is a trademark of Google LLC.
+This app is [MIT](LICENSE) licensed. The controller artwork by @steb-git is [CC0](stadiacast_tray/assets/LICENSE-artwork.txt). Stadiacast by @jkfran is a separate MIT-licensed project and isn't included here; see [its notices](https://github.com/jkfran/stadiacast/blob/main/NOTICE). Not affiliated with Google; Stadia is a trademark of Google LLC.
