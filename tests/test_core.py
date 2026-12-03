@@ -17,6 +17,53 @@ def wait(fn, t=25):
     return False
 
 
+class Find(unittest.TestCase):
+    def test_find_stadiacast(self):
+        import os
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        from stadiacast_tray.core import find_stadiacast
+
+        name = "stadiacast.exe" if sys.platform == "win32" else "stadiacast"
+        with tempfile.TemporaryDirectory() as d:
+            for i, version in enumerate(("old", "new")):
+                (Path(d) / version).mkdir()
+                p = Path(d) / version / name
+                p.write_bytes(b"")
+                os.utime(p, (1000 + i, 1000 + i))
+            self.assertEqual(find_stadiacast([Path(d) / "none", Path(d)]), str(Path(d) / "new" / name))
+
+
+class Provision(unittest.TestCase):
+    def test_parse(self):
+        from stadiacast_tray import provision as p
+
+        text = "Scanning for BLE devices (10s)...\nAA:BB:CC:DD:EE:01  Stadia Setup\n    Fast Pair service data: aabb\nAA:BB:CC:DD:EE:02\n"
+        self.assertEqual(p.parse_scan(text), [("AA:BB:CC:DD:EE:01", "Stadia Setup"), ("AA:BB:CC:DD:EE:02", "")])
+        self.assertEqual(p.parse_scan("No controller found. Is it in setup mode (its light blinks orange)?"), [])
+        self.assertEqual(p.check("net", "longenough"), "")
+        for ssid, pw in (("", "longenough"), ("net", "short"), ("x" * 33, "longenough")):
+            self.assertTrue(p.check(ssid, pw))
+        self.assertIn("password", p.explain("stadiacast-provision: the controller did not join \x27x\x27 (STATE 0x4f): y"))
+        self.assertIn("Bluetooth", p.explain("stadiacast-provision: Bluetooth: no adapter"))
+
+    def test_job(self):
+        from stadiacast_tray import provision as p
+
+        seen, lines = [], []
+        code = "import os,sys; print(os.environ[\"STADIA_WIFI_PW\"] in sys.argv, len(os.environ[\"STADIA_WIFI_PW\"])); sys.exit(3)"
+        p.Job([sys.executable, "-c", code], lambda c, t: seen.append((c, t)), lines.append, "longenough")
+        self.assertTrue(wait(lambda: seen))
+        self.assertEqual((seen[0], lines), ((3, "False 10"), ["False 10"]))
+        late = []
+        job = p.Job([sys.executable, "-c", "import time; time.sleep(60)"], lambda c, t: late.append(c))
+        job.cancel()
+        self.assertTrue(wait(lambda: job.proc.poll() is not None))
+        self.assertEqual(late, [])
+
+
 class Network(unittest.TestCase):
     def test_network_host(self):
         from stadiacast_tray.core import Settings, network_host

@@ -9,11 +9,24 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
-from . import autostart
+from . import autostart, ui
 from .art import Art, best_size
-from .core import COLORS, GAMEPADS, Controller, Receiver, Settings, Snapshot, explain, home, network_host
+from .core import (
+    COLORS,
+    GAMEPADS,
+    Controller,
+    Receiver,
+    Settings,
+    Snapshot,
+    explain,
+    find_stadiacast,
+    home,
+    network_host,
+)
+from .ui import MUTED, px
+from .wizard import AddController
 
 PAD_NAMES = {
     "vigem": "Xbox 360 (ViGEmBus)",
@@ -31,7 +44,6 @@ SWATCHES = {
     "ghost": (200, 205, 210),
 }
 LOW_BATTERY = 15
-MUTED = "#666666"
 
 
 def make_tray(*args):
@@ -52,6 +64,8 @@ def open_path(path: str) -> None:
 class App:
     def __init__(self) -> None:
         self.settings = Settings.load()
+        if not os.path.isfile(self.settings.exe):
+            self.settings.exe = find_stadiacast() or self.settings.exe
         self.rx = Receiver(self.settings)
         self.snap = Snapshot("stopped", [])
         self.q: queue.SimpleQueue = queue.SimpleQueue()
@@ -59,6 +73,7 @@ class App:
         self.panel: tk.Toplevel | None = None
         self.settings_win: tk.Toplevel | None = None
         self.picker: tk.Toplevel | None = None
+        self.wizard: AddController | None = None
         self.arts: dict[str, list[Art]] = {}
         self._asked: set[str] = set()
         self._low: set[str] = set()
@@ -151,6 +166,8 @@ class App:
             if snap.state == "failed" and old.state != "failed":
                 self.tray.notify("Stadiacast couldn't start", explain(snap.error))
         self._known, self._seen_first = now, True
+        if self.wizard:
+            self.wizard.on_snapshot(snap)
         if self.panel:
             self.draw_panel()
 
@@ -162,6 +179,7 @@ class App:
             text = f"{c.line()}, {c.pad}" if c.connected else c.line()
             items.append((text, self.post(self.show_panel), SWATCHES.get(c.color), None))
         items += [("-", None, None, None), ("Show controllers", self.post(self.show_panel), None, None)]
+        items.append(("Add controller", self.post(self.add_controller), None, None))
         if s.connected:
             sub = [(c.title(), self.post(self.rumble, c.ip), SWATCHES.get(c.color), None) for c in s.connected]
             items.append(("Test rumble", None, None, sub))
@@ -199,6 +217,8 @@ class App:
         if self.quit_event.is_set():
             return
         self.quit_event.set()
+        if self.wizard:
+            self.wizard.close()
         if self.rx.proc is not None:  # one we adopted keeps running
             self.rx.stop()
         self.tray.close()
@@ -218,13 +238,10 @@ class App:
         if self.panel:
             self.panel.lift()
             return
-        self.panel = w = tk.Toplevel(self.root)
-        w.title("Stadiacast")
-        w.resizable(False, False)
-        w.attributes("-topmost", True)
+        self.panel = w = ui.window(self.root, "Stadiacast")
         w.protocol("WM_DELETE_WINDOW", self.hide_panel)
         w.bind("<Escape>", lambda e: self.hide_panel())
-        self.body = ttk.Frame(w, padding=14)
+        self.body = ui.frame(w, padx=px(w, 20), pady=px(w, 18))
         self.body.pack(fill="both", expand=True)
         self._drawn = None
         self.draw_panel()
@@ -248,77 +265,78 @@ class App:
             child.destroy()
         self.prune_arts()
         s = self.snap
-        head = ttk.Frame(self.body)
-        head.pack(fill="x")
-        title = "Ready for a controller" if s.state == "running" and not s.connected else s.headline()
-        ttk.Label(head, text=title, font=("Segoe UI", 13, "bold")).pack(side="left")
-        dot = {"running": "#639922" if s.connected else "#ef9f27", "failed": "#e24b4a"}.get(s.state, "#888780")
-        ttk.Label(head, text="●", foreground=dot).pack(side="right", padx=(40, 0))
+        n = len(s.connected)
+        title = "Ready for a controller" if s.state == "running" and not n else s.headline()
+        ui.heading(self.body, title, 14).pack(anchor="w")
         if s.error:
-            ttk.Label(self.body, text=explain(s.error), wraplength=360, foreground=MUTED).pack(anchor="w", pady=(6, 0))
-        if s.state == "running" and not s.connected:
-            ttk.Label(self.body, text="Turn on a controller to connect it.", foreground=MUTED).pack(
-                anchor="w", pady=(6, 0)
-            )
-        for i, c in enumerate(s.controllers):
-            if i:
-                ttk.Separator(self.body).pack(fill="x", pady=(12, 0))
+            ui.note(self.body, explain(s.error)).pack(anchor="w", pady=(px(self.body, 6), 0))
+        if s.state == "running" and not n:
+            ui.note(self.body, "Turn on a controller to connect it.").pack(anchor="w", pady=(px(self.body, 6), 0))
+        for c in s.controllers:
             self.draw_controller(c)
-        bar = ttk.Frame(self.body, padding=(0, 14, 0, 0))
-        bar.pack(fill="x")
         on = s.state == "running"
-        ttk.Button(
+        bar = ui.frame(self.body)
+        bar.pack(fill="x", pady=(px(self.body, 18), 0))
+        ui.Link(
             bar,
-            text="Stop" if on else "Try again" if s.state == "failed" else "Start",
-            state="disabled" if s.state in ("starting", "stopping") else "normal",
-            command=lambda: self.in_background(self.rx.stop if on else self.rx.start),
-        ).pack(side="left")
+            "Stop" if on else "Try again" if s.state == "failed" else "Start",
+            lambda: self.in_background(self.rx.stop if on else self.rx.start),
+            enabled=s.state not in ("starting", "stopping"),
+        ).pack(side="left", padx=(0, px(bar, 24)))
         if s.state == "failed":
-            ttk.Button(bar, text="Open logs", command=self.open_logs).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="Settings", command=self.show_settings).pack(side="left", padx=8)
+            ui.Link(bar, "Open logs", self.open_logs).pack(side="left", padx=(0, px(bar, 24)))
+        ui.Link(bar, "Settings", self.show_settings).pack(side="left", padx=(0, px(bar, 24)))
+        ui.Link(bar, "Add controller", self.add_controller, main=True).pack(side="right")
         self.ask_color()
         self.place_panel()
 
     def draw_controller(self, c: Controller) -> None:
-        row = ttk.Frame(self.body, padding=(0, 12, 0, 0))
-        row.pack(fill="x")
+        row = ui.frame(self.body)
+        row.pack(fill="x", pady=(px(self.body, 14), 0))
         art = self.add_art(row, c, c.color, self.art_size, live=c.connected)
         art.pack(side="left")
-        mid = ttk.Frame(row, padding=(12, 0))
-        mid.pack(side="left", fill="x", expand=True)
-        top = ttk.Frame(mid)
-        top.pack(anchor="w")
-        ttk.Label(top, text=c.title(), font=("Segoe UI", 11, "bold")).pack(side="left")
+        mid = ui.frame(row)
+        mid.pack(side="left", padx=px(row, 14))
+        name = (ui.FONT, 11, "bold")
         if c.key:
-            edit = ttk.Label(top, text="✎", foreground=MUTED, cursor="hand2")
-            edit.pack(side="left", padx=6)
-            edit.bind("<Button-1>", lambda e: self.rename(c))
-            color = ttk.Label(mid, text=COLORS.get(c.color) or "Choose a color", foreground="#185fa5", cursor="hand2")
-            color.pack(anchor="w")
-            color.bind("<Button-1>", lambda e: self.pick_color(c))
-        if c.connected:
-            battery = f"{c.battery}%" if c.battery is not None else "unknown"
-            ttk.Label(mid, text=c.pad.capitalize(), foreground=MUTED, wraplength=220).pack(anchor="w")
-            ttk.Label(mid, text=f"Battery {battery} · Wi-Fi", foreground=MUTED).pack(anchor="w")
-            ttk.Button(row, text="Test rumble", command=lambda: self.rumble(c.ip)).pack(side="right")
+            ui.Link(mid, c.title(), lambda: self.rename(c), font=name).pack(anchor="w")
+            art.config(cursor="hand2")
+            art.bind("<Button-1>", lambda e: self.pick_color(c))
         else:
-            ttk.Label(mid, text="Disconnected", foreground=MUTED).pack(anchor="w")
+            ui.heading(mid, c.title(), 11).pack(anchor="w")
+        if c.connected:
+            battery = f"{c.battery}%" if c.battery is not None else "battery unknown"
+            ui.note(mid, f"{c.pad.capitalize()} · {battery}", 220).pack(anchor="w")
+        else:
+            ui.note(mid, "Disconnected").pack(anchor="w")
+        if c.key:
+            ui.Link(mid, "Change color" if c.color else "Choose a color", lambda: self.pick_color(c), color=MUTED).pack(anchor="w")
+        if c.connected:
+            ui.Link(mid, "Test rumble", lambda: self.rumble(c.ip), color=MUTED).pack(anchor="w")
 
-    def remember(self, c: Controller, **values) -> None:
-        self.settings.controllers.setdefault(c.key, {}).update(values)
+    def add_controller(self) -> None:
+        if self.wizard:
+            self.wizard.w.lift()
+            self.wizard.w.focus_force()
+        else:
+            self.wizard = AddController(self)
+
+    def save_settings(self) -> None:
         try:
             self.settings.save()
         except OSError as e:
             messagebox.showerror("Stadiacast", str(e))
+    def remember(self, c: Controller, **values) -> None:
+        self.settings.controllers.setdefault(c.key, {}).update(values)
+        self.save_settings()
 
     def rename(self, c: Controller) -> None:
-        name = simpledialog.askstring("Rename", "Controller name", initialvalue=c.name, parent=self.panel)
-        if name is not None:
-            self.remember(c, name=name.strip()[:40])
-
+        ui.ask_text(self.root, "Controller name", c.name, lambda name: self.remember(c, name=name))
     # ---- color picker
     def ask_color(self) -> None:
         """Once per controller, and only while the panel is open, so it never interrupts a game."""
+        if self.wizard:
+            return
         for c in self.snap.connected:
             if c.key and not c.color and c.key not in self._asked and not self.picker:
                 self._asked.add(c.key)
@@ -329,11 +347,7 @@ class App:
         if self.picker and self.picker.winfo_exists():
             self.picker.lift()
             return
-        self.picker = w = tk.Toplevel(self.root)
-        w.title("Controller color")
-        w.resizable(False, False)
-        w.attributes("-topmost", True)
-
+        self.picker = w = ui.window(self.root, "Controller color")
         def close():
             w.destroy()
             self.picker = None
@@ -341,40 +355,25 @@ class App:
 
         w.protocol("WM_DELETE_WINDOW", close)
         w.bind("<Escape>", lambda e: close())
-        f = ttk.Frame(w, padding=14)
+        f = ui.frame(w, padx=px(w, 20), pady=px(w, 18))
         f.pack()
-        ttk.Label(f, text="Which color is this controller?", font=("Segoe UI", 12, "bold")).grid(
-            row=0, column=0, columnspan=3, sticky="w"
-        )
-        ttk.Label(f, text="Press a button on it to check you have the right one.", foreground=MUTED).grid(
-            row=1, column=0, columnspan=3, sticky="w", pady=(2, 8)
-        )
+        ui.heading(f, "Which color is it?", 14).pack(anchor="w")
+        ui.note(f, "Press a button on it to check.").pack(anchor="w", pady=(px(w, 4), px(w, 8)))
 
         def choose(color):
             self.remember(c, color=color)
             close()
 
-        for i, (key, label) in enumerate(COLORS.items()):
-            edge = "#378add" if key == c.color else "#c8c6be"
-            tile = tk.Frame(f, highlightthickness=2, highlightbackground=edge, cursor="hand2", takefocus=1)
-            tile.grid(row=2 + i // 3, column=i % 3, padx=4, pady=4)
-            art = self.add_art(tile, c, key, self.tile_size)
-            art.pack()
-            text = tk.Label(tile, text=label, font=("Segoe UI", 9))
-            text.pack(fill="x", pady=2)
-            for part in (tile, art, text):
-                part.bind("<Button-1>", lambda e, k=key: choose(k))
-            tile.bind("<Return>", lambda e, k=key: choose(k))
+        ui.color_grid(self, f, c, c.color, choose).pack()
     # ---- settings
     def show_settings(self) -> None:
         if self.settings_win and self.settings_win.winfo_exists():
             self.settings_win.lift()
             return
-        self.settings_win = w = tk.Toplevel(self.root)
-        w.title("Stadiacast settings")
-        w.resizable(False, False)
-        f = ttk.Frame(w, padding=14)
+        self.settings_win = w = ui.window(self.root, "Stadiacast settings", topmost=False)
+        f = ui.frame(w, padx=px(w, 20), pady=px(w, 18))
         f.pack()
+        ui.heading(f, "Settings", 14).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, px(w, 8)))
         s, values = self.settings, {}
         rows = [
             ("exe", "Stadiacast program"),
@@ -383,10 +382,10 @@ class App:
             ("dns_upstream", "Upstream DNS"),
             ("log_dir", "Log folder"),
         ]
-        for i, (key, label) in enumerate(rows):
+        for i, (key, label) in enumerate(rows, 1):
             values[key] = tk.StringVar(value=getattr(s, key))
-            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", pady=3, padx=(0, 10))
-            ttk.Entry(f, textvariable=values[key], width=46).grid(row=i, column=1)
+            ui.note(f, label).grid(row=i, column=0, sticky="w", pady=px(w, 4), padx=(0, px(w, 14)))
+            ui.entry(f, values[key], 46).grid(row=i, column=1, sticky="ew")
             if key in ("exe", "log_dir"):
 
                 def browse(v=values[key], d=key == "log_dir"):
@@ -394,10 +393,10 @@ class App:
                     if p:
                         v.set(os.path.normpath(p))
 
-                ttk.Button(f, text="Browse", command=browse).grid(row=i, column=2, padx=(6, 0))
-        n = len(rows)
+                ui.Link(f, "Browse", browse).grid(row=i, column=2, padx=(px(w, 12), 0))
+        n = len(rows) + 1
         values["gamepad"] = tk.StringVar(value=PAD_NAMES.get(s.gamepad, s.gamepad))
-        ttk.Label(f, text="Virtual gamepad").grid(row=n, column=0, sticky="w", pady=3)
+        ui.note(f, "Virtual gamepad").grid(row=n, column=0, sticky="w", pady=px(w, 4))
         ttk.Combobox(f, textvariable=values["gamepad"], values=[PAD_NAMES[g] for g in GAMEPADS], state="readonly", width=28).grid(
             row=n, column=1, sticky="w"
         )
@@ -412,7 +411,7 @@ class App:
             if key == "sign_in" and not autostart.SUPPORTED:
                 continue
             values[key] = tk.BooleanVar(value=autostart.enabled() if key == "sign_in" else getattr(s, key))
-            ttk.Checkbutton(f, text=label, variable=values[key]).grid(row=j, column=1, sticky="w")
+            ui.check(f, label, values[key]).grid(row=j, column=1, sticky="w")
 
         def save():
             chosen = {k: (v.get().strip() if isinstance(v.get(), str) else v.get()) for k, v in values.items()}
@@ -435,14 +434,13 @@ class App:
             if self.snap.state == "running":
                 messagebox.showinfo("Stadiacast", "Saved. Stop and start Stadiacast to apply the changes.")
 
-        ttk.Label(
+        ui.note(
             f,
-            text="Controller network can be an IP, 192.168.50.0/24 or 192.168.50.*. It only finds the right network "
+            "Controller network can be an IP, 192.168.50.0/24 or 192.168.50.*. It only finds the right network "
             "adapter: it doesn't limit or block controllers. Leave it empty if This PC's IP is set.",
-            wraplength=380,
-            foreground=MUTED,
         ).grid(row=n + 4, column=1, sticky="w", pady=(8, 0))
-        ttk.Button(f, text="Save", command=save).grid(row=n + 5, column=1, sticky="e", pady=(12, 0))
+        ui.Link(f, "Cancel", w.destroy).grid(row=n + 5, column=0, sticky="w", pady=(px(w, 14), 0))
+        ui.Link(f, "Save", save, main=True).grid(row=n + 5, column=1, columnspan=2, sticky="e", pady=(px(w, 14), 0))
 
 
 def single_instance() -> socket.socket | None:

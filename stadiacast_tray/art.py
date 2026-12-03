@@ -7,7 +7,7 @@ import tkinter as tk
 from pathlib import Path
 
 ASSETS = Path(__file__).parent / "assets"
-TILE = "#dedad2"
+TILE = "#ffffff"
 INDEX = json.loads((ASSETS / "sprites.json").read_text("utf-8"))
 BUTTONS = {
     "a": "a", "b": "b", "x": "x", "y": "y", "l1": "lb", "r1": "rb", "menu": "menu", "options": "options",

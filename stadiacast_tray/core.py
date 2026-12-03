@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,6 +27,28 @@ GAMEPADS = {
     "win32": ["vigem", "off"],
     "darwin": ["ojd", "off"],
 }.get(sys.platform, ["uinput", "uhid", "dualsense", "off"])
+
+
+def find_stadiacast(folders: list[Path] | None = None) -> str:
+    """The newest stadiacast in the usual install folders, else one on PATH, else "". Never looks in Downloads."""
+    name = "stadiacast.exe" if sys.platform == "win32" else "stadiacast"
+    if folders is None:
+        env = os.environ.get
+        folders = [
+            Path(env("LOCALAPPDATA") or Path.home()) / "Programs" / "stadiacast",
+            Path(env("ProgramFiles") or "/opt") / "stadiacast",
+            Path(env("SystemDrive", "") + "/") / "Stadiacast",
+        ]
+    for folder in folders:
+        found = []
+        for pattern in (name, f"*/{name}"):
+            try:
+                found += [p for p in folder.glob(pattern) if p.is_file()]
+            except OSError:
+                pass
+        if found:
+            return str(max(found, key=lambda p: p.stat().st_mtime))
+    return shutil.which("stadiacast") or ""
 
 
 def network_host(text: str) -> str:
@@ -69,6 +92,7 @@ class Settings:
     http_port: int = 80
     start_receiver: bool = True
     notify: bool = True
+    wifi_ssid: str = ""  # the last network a controller was added to; never its password
     extra_args: list[str] | None = None
     # serial number -> {"name": ..., "color": ...}
     controllers: dict = field(default_factory=dict)

@@ -6,6 +6,7 @@ A Windows tray app for [Stadiacast](https://github.com/jkfran/stadiacast) by [@j
 
 - Starts and stops Stadiacast in the background
 - Shows connected controllers, battery level and live button presses
+- Adds new controllers: finds them over Bluetooth and sends them your Wi-Fi details
 - Tests rumble, and notifies on connect, disconnect and low battery
 - Remembers a name and color for each controller. You pick the color; it isn't detected.
 
@@ -34,7 +35,7 @@ If you enjoy this app, please star their projects too. Neither author is affilia
 
    | Setting | What to enter |
    |---|---|
-   | Stadiacast program | `stadiacast.exe` from step 2 |
+   | Stadiacast program | Filled in automatically if you used `C:\Stadiacast`. Otherwise, `stadiacast.exe` from step 2. |
    | This PC's IP | This PC's address, such as `192.168.1.10`. Reserve it in your router so it doesn't change. |
    | Controller network | Can be empty if the box above is filled in. Otherwise, one address, a CIDR (`192.168.50.0/24`) or a wildcard (`192.168.50.*`). It only finds the right network adapter and is not an allowlist. |
    | Upstream DNS | Your router, such as `192.168.1.1`. Required for the DNS setup below. |
@@ -63,15 +64,10 @@ If you enjoy this app, please star their projects too. Neither author is affilia
    powershell -ExecutionPolicy Bypass -File .\setup-firewall.ps1 -Remove
    ```
 3. **Route between the networks,** if they're separate. Your router must let the controller network reach this PC.
-4. **Put the controller on the Wi-Fi network** with `stadiacast-provision`, included with Stadiacast:
+4. **Add the controller.** Choose **Add controller** from the tray menu and follow the steps: put it in setup mode, scan, enter the Wi-Fi details, then pick its color and name. This needs Bluetooth on this PC. The Wi-Fi password isn't saved.
 
-   ```powershell
-   .\stadiacast-provision.exe scan
-   .\stadiacast-provision.exe provision --address <ADDR> --ssid <your Wi-Fi name>
-   ```
-
-5. **Turn it on.** Hold the Stadia button for about a second, until the first vibration. Two short rumbles and a steady light mean it's connected.
-
+   The same thing from a terminal, in Stadiacast's folder: `.\stadiacast-provision.exe scan`, then `.\stadiacast-provision.exe provision --address <ADDR> --ssid <your Wi-Fi name>`.
+5. **Next time,** turn it on by holding the Stadia button for about a second, until the first vibration. Two short rumbles and a steady light mean it's connected.
 More detail: [Stadiacast's setup guide](https://github.com/jkfran/stadiacast/blob/main/docs/setup.md).
 
 ## More than one controller
@@ -86,8 +82,9 @@ These show the app with simulated controllers.
 |---|---|
 | ![Controllers panel](docs/images/panel.png) | ![Color picker](docs/images/picker.png) |
 
-| Settings | Waiting for a controller |
+| Add controller, settings | Color, waiting for a controller |
 |---|---|
+| ![Add controller: setup mode](docs/images/add-scan.png) | ![Add controller: color](docs/images/add-color.png) |
 | ![Settings window](docs/images/settings.png) | ![Empty panel](docs/images/empty.png) |
 
 ## Troubleshooting
@@ -107,7 +104,7 @@ Stadiacast listens on your network without a password, so use it only on a netwo
 
 ## Status
 
-Windows only so far. One physical controller has been tested; two have been tested only with simulated controllers. macOS and Linux need a tray class like `stadiacast_tray/tray_win.py`.
+Windows only so far. Add controller has been tested only with a simulated controller. One physical controller has been tested; two have been tested only with simulated controllers. macOS and Linux need a tray class like `stadiacast_tray/tray_win.py`.
 
 Run the tests with `python tests/test_core.py`.
 
